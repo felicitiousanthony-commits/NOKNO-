@@ -9,12 +9,13 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const PORT = process.env.PORT || 8080;
 const DATA_FILE = join(__dirname, 'data.json');
 
-let db = { users: {}, posts: [], stories: [], dms: [], sessions: {} };
+let db = { users: {}, posts: [], stories: [], dms: [], notifications: [], sessions: {} };
 if (existsSync(DATA_FILE)) {
   try { db = JSON.parse(readFileSync(DATA_FILE, 'utf8')); } catch {}
 }
 if (!db.stories) db.stories = [];
 if (!db.dms) db.dms = [];
+if (!db.notifications) db.notifications = [];
 
 function save() {
   writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
@@ -119,11 +120,26 @@ function handleApi(req, res, url, data) {
       author: user,
       text: data.text || '',
       image: data.image || null,
+      video: data.video || null,
       likes: [],
       comments: [],
       created: Date.now()
     };
     db.posts.push(post);
+    // Notify followers
+    Object.values(db.users).forEach(u => {
+      if (u.following && u.following.includes(user) && u.username !== user) {
+        db.notifications.push({
+          id: randomUUID().slice(0, 8),
+          user: u.username,
+          type: 'new_post',
+          from: user,
+          text: `${db.users[user].name} posted`,
+          created: Date.now(),
+          read: false
+        });
+      }
+    });
     save();
     res.end(JSON.stringify(post));
     return;
@@ -172,6 +188,36 @@ function handleApi(req, res, url, data) {
     db.stories.push(story);
     save();
     res.end(JSON.stringify(story));
+    return;
+  }
+
+  if (url.pathname === '/api/search' && req.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').toLowerCase();
+    const users = Object.values(db.users)
+      .filter(u => u.username.toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q))
+      .map(u => ({ username: u.username, name: u.name }))
+      .slice(0, 20);
+    const posts = db.posts
+      .filter(p => (p.text || '').toLowerCase().includes(q))
+      .slice(-20)
+      .reverse()
+      .map(p => ({ ...p, authorName: db.users[p.author]?.name || p.author }));
+    res.end(JSON.stringify({ users, posts }));
+    return;
+  }
+
+  if (url.pathname === '/api/notifications' && req.method === 'GET') {
+    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
+    const notes = db.notifications.filter(n => n.user === user).slice(-30).reverse();
+    res.end(JSON.stringify(notes));
+    return;
+  }
+
+  if (url.pathname === '/api/notifications/read' && req.method === 'POST') {
+    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
+    db.notifications.forEach(n => { if (n.user === user) n.read = true; });
+    save();
+    res.end(JSON.stringify({ ok: true }));
     return;
   }
 
