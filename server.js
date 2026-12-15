@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws';
 import { randomUUID, createHash } from 'crypto';
 import { createServer } from 'http';
-import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'fs';
+import { readFileSync, existsSync, writeFileSync } from 'fs';
 import { join, extname } from 'path';
 import { fileURLToPath } from 'url';
 
@@ -9,11 +9,13 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const PORT = process.env.PORT || 8080;
 const DATA_FILE = join(__dirname, 'data.json');
 
-// Simple in-memory + file persistence
-let db = { users: {}, posts: [], sessions: {} };
+let db = { users: {}, posts: [], stories: [], dms: [], sessions: {} };
 if (existsSync(DATA_FILE)) {
   try { db = JSON.parse(readFileSync(DATA_FILE, 'utf8')); } catch {}
 }
+if (!db.stories) db.stories = [];
+if (!db.dms) db.dms = [];
+
 function save() {
   writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
 }
@@ -25,7 +27,6 @@ function hash(pw) {
 const server = createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
-  // API routes
   if (url.pathname.startsWith('/api/')) {
     res.setHeader('Content-Type', 'application/json');
     let body = '';
@@ -42,7 +43,6 @@ const server = createServer((req, res) => {
     return;
   }
 
-  // Static files
   let path = join(__dirname, 'public', url.pathname === '/' ? 'index.html' : url.pathname);
   if (!existsSync(path)) {
     res.writeHead(404);
@@ -65,7 +65,14 @@ function handleApi(req, res, url, data) {
       res.writeHead(400);
       return res.end(JSON.stringify({ error: 'Invalid or taken username' }));
     }
-    db.users[username] = { username, name: name || username, password: hash(password), created: Date.now() };
+    db.users[username] = {
+      username,
+      name: name || username,
+      password: hash(password),
+      bio: '',
+      following: [],
+      created: Date.now()
+    };
     const t = randomUUID();
     db.sessions[t] = username;
     save();
@@ -90,11 +97,13 @@ function handleApi(req, res, url, data) {
   if (url.pathname === '/api/me' && req.method === 'GET') {
     if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
     const u = db.users[user];
-    res.end(JSON.stringify({ username: u.username, name: u.name }));
+    res.end(JSON.stringify({ username: u.username, name: u.name, bio: u.bio || '', following: u.following || [] }));
     return;
   }
 
   if (url.pathname === '/api/posts' && req.method === 'GET') {
+    const now = Date.now();
+    db.stories = db.stories.filter(s => now - s.created < 24 * 60 * 60 * 1000);
     const posts = db.posts.slice().reverse().slice(0, 50).map(p => ({
       ...p,
       authorName: db.users[p.author]?.name || p.author
@@ -109,13 +118,13 @@ function handleApi(req, res, url, data) {
       id: randomUUID().slice(0, 8),
       author: user,
       text: data.text || '',
+      image: data.image || null,
       likes: [],
       comments: [],
       created: Date.now()
     };
     db.posts.push(post);
     save();
-    // Broadcast via WebSocket would go here in full version
     res.end(JSON.stringify(post));
     return;
   }
@@ -143,6 +152,45 @@ function handleApi(req, res, url, data) {
     return;
   }
 
+  if (url.pathname === '/api/stories' && req.method === 'GET') {
+    const now = Date.now();
+    const stories = db.stories.filter(s => now - s.created < 24 * 60 * 60 * 1000)
+      .map(s => ({ ...s, authorName: db.users[s.author]?.name || s.author }));
+    res.end(JSON.stringify(stories));
+    return;
+  }
+
+  if (url.pathname === '/api/stories' && req.method === 'POST') {
+    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
+    const story = {
+      id: randomUUID().slice(0, 8),
+      author: user,
+      text: data.text || '',
+      image: data.image || null,
+      created: Date.now()
+    };
+    db.stories.push(story);
+    save();
+    res.end(JSON.stringify(story));
+    return;
+  }
+
+  if (url.pathname === '/api/follow' && req.method === 'POST') {
+    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
+    const target = data.username;
+    if (!db.users[target] || target === user) {
+      res.writeHead(400);
+      return res.end(JSON.stringify({ error: 'Invalid' }));
+    }
+    const u = db.users[user];
+    if (!u.following) u.following = [];
+    if (!u.following.includes(target)) u.following.push(target);
+    else u.following = u.following.filter(f => f !== target);
+    save();
+    res.end(JSON.stringify({ following: u.following }));
+    return;
+  }
+
   res.writeHead(404);
   res.end(JSON.stringify({ error: 'Not found' }));
 }
@@ -152,15 +200,60 @@ const clients = new Map();
 
 wss.on('connection', (ws) => {
   const id = randomUUID().slice(0, 8);
-  clients.set(ws, { id, lastPing: Date.now() });
+  clients.set(ws, { id, username: null, lastPing: Date.now() });
 
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
     const client = clients.get(ws);
+    if (!client) return;
+
     if (msg.type === 'ping') {
       client.lastPing = Date.now();
       ws.send(JSON.stringify({ type: 'pong' }));
+      return;
+    }
+
+    if (msg.type === 'auth' && msg.token) {
+      const username = db.sessions[msg.token];
+      if (username) {
+        client.username = username;
+        ws.send(JSON.stringify({ type: 'auth-ok', username }));
+      }
+      return;
+    }
+
+    if (msg.type === 'chat' && client.username && msg.text) {
+      const chatMsg = {
+        type: 'chat',
+        from: client.username,
+        name: db.users[client.username]?.name || client.username,
+        text: msg.text,
+        time: Date.now()
+      };
+      const data = JSON.stringify(chatMsg);
+      for (const [cws] of clients) {
+        if (cws.readyState === 1) cws.send(data);
+      }
+    }
+
+    if (msg.type === 'dm' && client.username && msg.to && msg.text) {
+      const dm = {
+        type: 'dm',
+        from: client.username,
+        to: msg.to,
+        name: db.users[client.username]?.name || client.username,
+        text: msg.text,
+        time: Date.now()
+      };
+      db.dms.push(dm);
+      save();
+      const data = JSON.stringify(dm);
+      for (const [cws, c] of clients) {
+        if (cws.readyState === 1 && (c.username === msg.to || c.username === client.username)) {
+          cws.send(data);
+        }
+      }
     }
   });
 
