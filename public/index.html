@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NOKNO</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>NOKNO</h1>
+      <div id="user-info"></div>
+    </header>
+
+    <div id="auth" class="card">
+      <h2>Join NOKNO</h2>
+      <input id="reg-user" placeholder="Username">
+      <input id="reg-name" placeholder="Display name">
+      <input id="reg-pass" type="password" placeholder="Password">
+      <button onclick="register()">Sign up</button>
+      <hr>
+      <input id="login-user" placeholder="Username">
+      <input id="login-pass" type="password" placeholder="Password">
+      <button onclick="login()">Log in</button>
+    </div>
+
+    <div id="main" style="display:none">
+      <div class="card">
+        <h3>Stories</h3>
+        <div id="stories"></div>
+        <input type="file" id="story-img" accept="image/*">
+        <input id="story-text" placeholder="Story text (optional)">
+        <button onclick="postStory()">Add Story</button>
+      </div>
+
+      <div class="card">
+        <textarea id="post-text" placeholder="What's happening?"></textarea>
+        <input type="file" id="post-img" accept="image/*">
+        <button onclick="createPost()">Post</button>
+      </div>
+
+      <div id="feed"></div>
+
+      <div class="card chat-box">
+        <h3>Live Chat</h3>
+        <div id="chat-messages"></div>
+        <input id="chat-input" placeholder="Type a message..." onkeydown="if(event.key==='Enter')sendChat()">
+        <button onclick="sendChat()">Send</button>
+      </div>
+
+      <div class="card">
+        <h3>Direct Message</h3>
+        <input id="dm-to" placeholder="Username to message">
+        <input id="dm-text" placeholder="Message">
+        <button onclick="sendDM()">Send DM</button>
+        <div id="dm-messages"></div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
