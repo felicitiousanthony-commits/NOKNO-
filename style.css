@@ -1,0 +1,59 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #0f0f12;
+  color: #eee;
+}
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 1.5rem;
+  background: #1a1a1f;
+  border-bottom: 1px solid #333;
+}
+h1 { margin: 0; font-size: 1.8rem; }
+#app { max-width: 600px; margin: 0 auto; padding: 1rem; }
+.card {
+  background: #1a1a1f;
+  border-radius: 12px;
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+input, textarea, button {
+  width: 100%;
+  padding: 0.75rem;
+  margin: 0.4rem 0;
+  border: 1px solid #333;
+  border-radius: 8px;
+  background: #121214;
+  color: white;
+  font-size: 1rem;
+}
+button {
+  background: #fff;
+  color: #000;
+  font-weight: 600;
+  cursor: pointer;
+  width: auto;
+  padding: 0.6rem 1.2rem;
+}
+button:hover { opacity: 0.9; }
+.post p { margin: 0.5rem 0; }
+.actions button { margin-right: 0.5rem; background: transparent; color: #aaa; border: none; padding: 0.3rem; }
+.comments { font-size: 0.9rem; opacity: 0.8; margin-top: 0.5rem; }
+hr { border: none; border-top: 1px solid #333; margin: 1rem 0; }
+.chat-box { margin-top: 2rem; }
+#chat-messages, #dm-messages {
+  max-height: 200px;
+  overflow-y: auto;
+  background: #121214;
+  border-radius: 8px;
+  padding: 0.5rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.9rem;
+}
+#chat-messages div, #dm-messages div { padding: 0.3rem 0; border-bottom: 1px solid #222; }
+.story { display: inline-block; margin: 0.5rem; text-align: center; font-size: 0.8rem; }
+img { max-width: 100%; }
