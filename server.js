@@ -247,6 +247,8 @@ function handleApi(req, res, url, data) {
     res.end(JSON.stringify({ ok: true }));
     return;
   }
+
+  if (url.pathname === '/api/follow' && req.method === 'POST') {
     if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
     const target = data.username;
     if (!db.users[target] || target === user) {
