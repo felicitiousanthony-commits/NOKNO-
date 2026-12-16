@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NOKNO</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #0f0f12; color: #eee; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: 1rem; background: #1a1a1f; }
+    h1 { margin: 0; }
+    #app { max-width: 600px; margin: 0 auto; padding: 1rem; }
+    .card { background: #1a1a1f; border-radius: 12px; padding: 1rem; margin-bottom: 1rem; }
+    input, textarea, button { width: 100%; padding: 0.75rem; margin: 0.4rem 0; border: 1px solid #333; border-radius: 8px; background: #121214; color: white; }
+    button { background: #fff; color: #000; font-weight: 600; width: auto; padding: 0.6rem 1.2rem; cursor: pointer; }
+    img, video { max-width: 100%; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <h1>NOKNO</h1>
+      <div id="user-info"></div>
+    </header>
+
+    <div id="auth" class="card">
+      <h2>Join NOKNO</h2>
+      <input id="reg-user" placeholder="Username">
+      <input id="reg-name" placeholder="Display name">
+      <input id="reg-pass" type="password" placeholder="Password">
+      <button onclick="register()">Sign up</button>
+      <hr>
+      <input id="login-user" placeholder="Username">
+      <input id="login-pass" type="password" placeholder="Password">
+      <button onclick="login()">Log in</button>
+      <hr>
+      <h3>Reset Password</h3>
+      <input id="reset-user" placeholder="Username">
+      <input id="reset-pass" type="password" placeholder="New password">
+      <button onclick="resetPassword()">Reset</button>
+    </div>
+
+    <div id="main" style="display:none">
+      <div class="card">
+        <input id="search-q" placeholder="Search..." onkeydown="if(event.key==='Enter')doSearch()">
+        <button onclick="doSearch()">Search</button>
+        <div id="search-results"></div>
+      </div>
+
+      <div id="admin-panel" class="card" style="display:none;">
+        <h3>Admin Panel</h3>
+        <button onclick="loadStats()">Stats</button>
+        <button onclick="loadAdminUsers()">Users</button>
+        <div id="admin-content"></div>
+      </div>
+
+      <div class="card">
+        <textarea id="post-text" placeholder="What's happening?"></textarea>
+        <input type="file" id="post-img" accept="image/*">
+        <input type="file" id="post-video" accept="video/*">
+        <button onclick="createPost()">Post</button>
+      </div>
+
+      <div id="feed"></div>
+
+      <div class="card">
+        <h3>Video Call</h3>
+        <input id="call-to" placeholder="Username">
+        <button onclick="startCall()">Call</button>
+        <button onclick="endCall()">End</button>
+        <button onclick="toggleMute()">Mute</button>
+        <div style="display:flex;gap:1rem;margin-top:1rem;">
+          <canvas id="local-avatar" width="160" height="120" style="background:#222;border-radius:8px;"></canvas>
+          <video id="remote-video" autoplay playsinline style="width:160px;height:120px;background:#222;border-radius:8px;"></video>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
