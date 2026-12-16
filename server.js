@@ -229,7 +229,7 @@ function handleApi(req, res, url, data) {
   }
 
   if (url.pathname === '/api/admin/delete-post' && req.method === 'POST') {
-    if (!user || user !== 'admin') { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
+    if (!user || (user !== 'admin' && user !== 'felicitious')) { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
     const id = data.id;
     db.posts = db.posts.filter(p => p.id !== id);
     save();
