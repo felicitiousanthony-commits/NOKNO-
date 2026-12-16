@@ -221,7 +221,32 @@ function handleApi(req, res, url, data) {
     return;
   }
 
-  if (url.pathname === '/api/follow' && req.method === 'POST') {
+  if (url.pathname === '/api/admin/users' && req.method === 'GET') {
+    if (!user || user !== 'admin') { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
+    const users = Object.values(db.users).map(u => ({ username: u.username, name: u.name, created: u.created }));
+    res.end(JSON.stringify(users));
+    return;
+  }
+
+  if (url.pathname === '/api/admin/delete-post' && req.method === 'POST') {
+    if (!user || user !== 'admin') { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
+    const id = data.id;
+    db.posts = db.posts.filter(p => p.id !== id);
+    save();
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (url.pathname === '/api/admin/delete-user' && req.method === 'POST') {
+    if (!user || user !== 'admin') { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
+    const username = data.username;
+    if (username === 'admin') { res.writeHead(400); return res.end(JSON.stringify({ error: 'Cannot delete admin' })); }
+    delete db.users[username];
+    db.posts = db.posts.filter(p => p.author !== username);
+    save();
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
     if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
     const target = data.username;
     if (!db.users[target] || target === user) {
