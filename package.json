@@ -1,0 +1,17 @@
+{
+  "name": "nokno",
+  "version": "9.0.0",
+  "description": "NOKNO - Social platform with persistent storage",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0",
+    "better-sqlite3": "^11.6.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
