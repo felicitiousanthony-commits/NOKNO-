@@ -1,28 +1,68 @@
 import { WebSocketServer } from 'ws';
 import { randomUUID, createHash } from 'crypto';
 import { createServer } from 'http';
-import { readFileSync, existsSync, writeFileSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import { join, extname } from 'path';
 import { fileURLToPath } from 'url';
+import Database from 'better-sqlite3';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const PORT = process.env.PORT || 8080;
-const DATA_FILE = join(__dirname, 'data.json');
+const db = new Database(join(__dirname, 'nokno.db'));
 
-let db = { users: {}, posts: [], stories: [], dms: [], notifications: [], sessions: {} };
-if (existsSync(DATA_FILE)) {
-  try { db = JSON.parse(readFileSync(DATA_FILE, 'utf8')); } catch {}
-}
-if (!db.stories) db.stories = [];
-if (!db.dms) db.dms = [];
-if (!db.notifications) db.notifications = [];
-
-function save() {
-  writeFileSync(DATA_FILE, JSON.stringify(db, null, 2));
-}
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    username TEXT PRIMARY KEY COLLATE NOCASE,
+    name TEXT,
+    password TEXT,
+    bio TEXT DEFAULT '',
+    is_admin INTEGER DEFAULT 0,
+    banned INTEGER DEFAULT 0,
+    created INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS posts (
+    id TEXT PRIMARY KEY,
+    author TEXT,
+    text TEXT,
+    image TEXT,
+    video TEXT,
+    likes TEXT DEFAULT '[]',
+    comments TEXT DEFAULT '[]',
+    created INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS stories (
+    id TEXT PRIMARY KEY,
+    author TEXT,
+    text TEXT,
+    image TEXT,
+    created INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    username TEXT
+  );
+  CREATE TABLE IF NOT EXISTS notifications (
+    id TEXT PRIMARY KEY,
+    user TEXT,
+    type TEXT,
+    from_user TEXT,
+    text TEXT,
+    created INTEGER,
+    read INTEGER DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS follows (
+    follower TEXT,
+    following TEXT,
+    PRIMARY KEY (follower, following)
+  );
+`);
 
 function hash(pw) {
   return createHash('sha256').update(pw).digest('hex');
+}
+
+function getUser(username) {
+  return db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE').get(username);
 }
 
 const server = createServer((req, res) => {
@@ -58,56 +98,72 @@ const server = createServer((req, res) => {
 
 function handleApi(req, res, url, data) {
   const token = req.headers.authorization?.replace('Bearer ', '');
-  const user = token ? db.sessions[token] : null;
+  const session = token ? db.prepare('SELECT username FROM sessions WHERE token = ?').get(token) : null;
+  const user = session?.username;
 
   if (url.pathname === '/api/register' && req.method === 'POST') {
     const { username, password, name } = data;
-    if (!username || !password || db.users[username]) {
+    if (!username || !password) {
       res.writeHead(400);
-      return res.end(JSON.stringify({ error: 'Invalid or taken username' }));
+      return res.end(JSON.stringify({ error: 'Username and password required' }));
     }
-    db.users[username] = {
-      username,
-      name: name || username,
-      password: hash(password),
-      bio: '',
-      following: [],
-      created: Date.now()
-    };
+    if (getUser(username)) {
+      res.writeHead(400);
+      return res.end(JSON.stringify({ error: 'Username already taken' }));
+    }
+    const isFirst = db.prepare('SELECT COUNT(*) as c FROM users').get().c === 0;
+    db.prepare('INSERT INTO users (username, name, password, is_admin, created) VALUES (?, ?, ?, ?, ?)')
+      .run(username, name || username, hash(password), isFirst ? 1 : 0, Date.now());
     const t = randomUUID();
-    db.sessions[t] = username;
-    save();
-    res.end(JSON.stringify({ token: t, user: { username, name: db.users[username].name } }));
+    db.prepare('INSERT INTO sessions (token, username) VALUES (?, ?)').run(t, username);
+    res.end(JSON.stringify({ token: t, user: { username, name: name || username, is_admin: isFirst } }));
     return;
   }
 
   if (url.pathname === '/api/login' && req.method === 'POST') {
     const { username, password } = data;
-    const u = db.users[username];
+    const u = getUser(username);
     if (!u || u.password !== hash(password)) {
       res.writeHead(401);
-      return res.end(JSON.stringify({ error: 'Invalid credentials' }));
+      return res.end(JSON.stringify({ error: 'Invalid username or password' }));
+    }
+    if (u.banned) {
+      res.writeHead(403);
+      return res.end(JSON.stringify({ error: 'Account banned' }));
     }
     const t = randomUUID();
-    db.sessions[t] = username;
-    save();
-    res.end(JSON.stringify({ token: t, user: { username, name: u.name } }));
+    db.prepare('INSERT INTO sessions (token, username) VALUES (?, ?)').run(t, u.username);
+    res.end(JSON.stringify({ token: t, user: { username: u.username, name: u.name, is_admin: !!u.is_admin } }));
+    return;
+  }
+
+  if (url.pathname === '/api/reset-password' && req.method === 'POST') {
+    const { username, newPassword } = data;
+    const u = getUser(username);
+    if (!u) {
+      res.writeHead(404);
+      return res.end(JSON.stringify({ error: 'User not found' }));
+    }
+    db.prepare('UPDATE users SET password = ? WHERE username = ?').run(hash(newPassword), u.username);
+    res.end(JSON.stringify({ ok: true }));
     return;
   }
 
   if (url.pathname === '/api/me' && req.method === 'GET') {
     if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
-    const u = db.users[user];
-    res.end(JSON.stringify({ username: u.username, name: u.name, bio: u.bio || '', following: u.following || [] }));
+    const u = getUser(user);
+    res.end(JSON.stringify({ username: u.username, name: u.name, bio: u.bio, is_admin: !!u.is_admin }));
     return;
   }
 
   if (url.pathname === '/api/posts' && req.method === 'GET') {
     const now = Date.now();
-    db.stories = db.stories.filter(s => now - s.created < 24 * 60 * 60 * 1000);
-    const posts = db.posts.slice().reverse().slice(0, 50).map(p => ({
+    db.prepare('DELETE FROM stories WHERE created < ?').run(now - 24 * 60 * 60 * 1000);
+    const posts = db.prepare('SELECT * FROM posts ORDER BY created DESC LIMIT 50').all().map(p => ({
       ...p,
-      authorName: db.users[p.author]?.name || p.author
+      likes: JSON.parse(p.likes || '[]'),
+      comments: JSON.parse(p.comments || '[]'),
+      authorName: getUser(p.author)?.name || p.author
     }));
     res.end(JSON.stringify(posts));
     return;
@@ -115,152 +171,69 @@ function handleApi(req, res, url, data) {
 
   if (url.pathname === '/api/posts' && req.method === 'POST') {
     if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
-    const post = {
-      id: randomUUID().slice(0, 8),
-      author: user,
-      text: data.text || '',
-      image: data.image || null,
-      video: data.video || null,
-      likes: [],
-      comments: [],
-      created: Date.now()
-    };
-    db.posts.push(post);
-    // Notify followers
-    Object.values(db.users).forEach(u => {
-      if (u.following && u.following.includes(user) && u.username !== user) {
-        db.notifications.push({
-          id: randomUUID().slice(0, 8),
-          user: u.username,
-          type: 'new_post',
-          from: user,
-          text: `${db.users[user].name} posted`,
-          created: Date.now(),
-          read: false
-        });
-      }
-    });
-    save();
-    res.end(JSON.stringify(post));
+    const id = randomUUID().slice(0, 8);
+    db.prepare('INSERT INTO posts (id, author, text, image, video, created) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, user, data.text || '', data.image || null, data.video || null, Date.now());
+    res.end(JSON.stringify({ id }));
     return;
   }
 
   if (url.pathname.startsWith('/api/posts/') && url.pathname.endsWith('/like') && req.method === 'POST') {
     if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
     const id = url.pathname.split('/')[3];
-    const post = db.posts.find(p => p.id === id);
+    const post = db.prepare('SELECT * FROM posts WHERE id = ?').get(id);
     if (!post) { res.writeHead(404); return res.end(JSON.stringify({ error: 'Not found' })); }
-    if (!post.likes.includes(user)) post.likes.push(user);
-    else post.likes = post.likes.filter(u => u !== user);
-    save();
-    res.end(JSON.stringify(post));
-    return;
-  }
-
-  if (url.pathname.startsWith('/api/posts/') && url.pathname.endsWith('/comment') && req.method === 'POST') {
-    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
-    const id = url.pathname.split('/')[3];
-    const post = db.posts.find(p => p.id === id);
-    if (!post) { res.writeHead(404); return res.end(JSON.stringify({ error: 'Not found' })); }
-    post.comments.push({ author: user, text: data.text || '', created: Date.now() });
-    save();
-    res.end(JSON.stringify(post));
-    return;
-  }
-
-  if (url.pathname === '/api/stories' && req.method === 'GET') {
-    const now = Date.now();
-    const stories = db.stories.filter(s => now - s.created < 24 * 60 * 60 * 1000)
-      .map(s => ({ ...s, authorName: db.users[s.author]?.name || s.author }));
-    res.end(JSON.stringify(stories));
-    return;
-  }
-
-  if (url.pathname === '/api/stories' && req.method === 'POST') {
-    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
-    const story = {
-      id: randomUUID().slice(0, 8),
-      author: user,
-      text: data.text || '',
-      image: data.image || null,
-      created: Date.now()
-    };
-    db.stories.push(story);
-    save();
-    res.end(JSON.stringify(story));
+    let likes = JSON.parse(post.likes || '[]');
+    if (likes.includes(user)) likes = likes.filter(u => u !== user);
+    else likes.push(user);
+    db.prepare('UPDATE posts SET likes = ? WHERE id = ?').run(JSON.stringify(likes), id);
+    res.end(JSON.stringify({ ok: true }));
     return;
   }
 
   if (url.pathname === '/api/search' && req.method === 'GET') {
     const q = (url.searchParams.get('q') || '').toLowerCase();
-    const users = Object.values(db.users)
-      .filter(u => u.username.toLowerCase().includes(q) || (u.name || '').toLowerCase().includes(q))
-      .map(u => ({ username: u.username, name: u.name }))
-      .slice(0, 20);
-    const posts = db.posts
-      .filter(p => (p.text || '').toLowerCase().includes(q))
-      .slice(-20)
-      .reverse()
-      .map(p => ({ ...p, authorName: db.users[p.author]?.name || p.author }));
+    const users = db.prepare('SELECT username, name FROM users WHERE username LIKE ? OR name LIKE ? LIMIT 20')
+      .all(`%${q}%`, `%${q}%`);
+    const posts = db.prepare('SELECT * FROM posts WHERE text LIKE ? ORDER BY created DESC LIMIT 20')
+      .all(`%${q}%`).map(p => ({ ...p, authorName: getUser(p.author)?.name || p.author }));
     res.end(JSON.stringify({ users, posts }));
     return;
   }
 
-  if (url.pathname === '/api/notifications' && req.method === 'GET') {
-    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
-    const notes = db.notifications.filter(n => n.user === user).slice(-30).reverse();
-    res.end(JSON.stringify(notes));
-    return;
-  }
-
-  if (url.pathname === '/api/notifications/read' && req.method === 'POST') {
-    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
-    db.notifications.forEach(n => { if (n.user === user) n.read = true; });
-    save();
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-
   if (url.pathname === '/api/admin/users' && req.method === 'GET') {
-    if (!user || user !== 'admin') { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
-    const users = Object.values(db.users).map(u => ({ username: u.username, name: u.name, created: u.created }));
+    const u = getUser(user);
+    if (!u || !u.is_admin) { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
+    const users = db.prepare('SELECT username, name, created, is_admin, banned FROM users').all();
     res.end(JSON.stringify(users));
     return;
   }
 
+  if (url.pathname === '/api/admin/stats' && req.method === 'GET') {
+    const u = getUser(user);
+    if (!u || !u.is_admin) { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
+    const stats = {
+      users: db.prepare('SELECT COUNT(*) as c FROM users').get().c,
+      posts: db.prepare('SELECT COUNT(*) as c FROM posts').get().c,
+      stories: db.prepare('SELECT COUNT(*) as c FROM stories').get().c
+    };
+    res.end(JSON.stringify(stats));
+    return;
+  }
+
+  if (url.pathname === '/api/admin/ban' && req.method === 'POST') {
+    const u = getUser(user);
+    if (!u || !u.is_admin) { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
+    db.prepare('UPDATE users SET banned = 1 WHERE username = ?').run(data.username);
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
   if (url.pathname === '/api/admin/delete-post' && req.method === 'POST') {
-    if (!user || (user !== 'admin' && user !== 'felicitious')) { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
-    const id = data.id;
-    db.posts = db.posts.filter(p => p.id !== id);
-    save();
+    const u = getUser(user);
+    if (!u || !u.is_admin) { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
+    db.prepare('DELETE FROM posts WHERE id = ?').run(data.id);
     res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-
-  if (url.pathname === '/api/admin/delete-user' && req.method === 'POST') {
-    if (!user || user !== 'admin') { res.writeHead(403); return res.end(JSON.stringify({ error: 'Forbidden' })); }
-    const username = data.username;
-    if (username === 'admin') { res.writeHead(400); return res.end(JSON.stringify({ error: 'Cannot delete admin' })); }
-    delete db.users[username];
-    db.posts = db.posts.filter(p => p.author !== username);
-    save();
-    res.end(JSON.stringify({ ok: true }));
-    return;
-  }
-
-  if (url.pathname === '/api/follow' && req.method === 'POST') {
-    if (!user) { res.writeHead(401); return res.end(JSON.stringify({ error: 'Unauthorized' })); }
-    const target = data.username;
-    if (!db.users[target] || target === user) {
-      res.writeHead(400);
-      return res.end(JSON.stringify({ error: 'Invalid' }));
-    }
-    const u = db.users[user];
-    if (!u.following) u.following = [];
-    if (!u.following.includes(target)) u.following.push(target);
-    else u.following = u.following.filter(f => f !== target);
-    save();
-    res.end(JSON.stringify({ following: u.following }));
     return;
   }
 
@@ -272,8 +245,7 @@ const wss = new WebSocketServer({ server });
 const clients = new Map();
 
 wss.on('connection', (ws) => {
-  const id = randomUUID().slice(0, 8);
-  clients.set(ws, { id, username: null, lastPing: Date.now() });
+  clients.set(ws, { username: null, lastPing: Date.now() });
 
   ws.on('message', (raw) => {
     let msg;
@@ -288,58 +260,20 @@ wss.on('connection', (ws) => {
     }
 
     if (msg.type === 'auth' && msg.token) {
-      const username = db.sessions[msg.token];
-      if (username) {
-        client.username = username;
-        ws.send(JSON.stringify({ type: 'auth-ok', username }));
-      }
+      const s = db.prepare('SELECT username FROM sessions WHERE token = ?').get(msg.token);
+      if (s) client.username = s.username;
       return;
     }
 
     if (msg.type === 'chat' && client.username && msg.text) {
-      const chatMsg = {
+      const data = JSON.stringify({
         type: 'chat',
         from: client.username,
-        name: db.users[client.username]?.name || client.username,
-        text: msg.text,
-        time: Date.now()
-      };
-      const data = JSON.stringify(chatMsg);
+        name: getUser(client.username)?.name || client.username,
+        text: msg.text
+      });
       for (const [cws] of clients) {
         if (cws.readyState === 1) cws.send(data);
-      }
-    }
-
-    if (msg.type === 'dm' && client.username && msg.to && msg.text) {
-      const dm = {
-        type: 'dm',
-        from: client.username,
-        to: msg.to,
-        name: db.users[client.username]?.name || client.username,
-        text: msg.text,
-        time: Date.now()
-      };
-      db.dms.push(dm);
-      save();
-      const data = JSON.stringify(dm);
-      for (const [cws, c] of clients) {
-        if (cws.readyState === 1 && (c.username === msg.to || c.username === client.username)) {
-          cws.send(data);
-        }
-      }
-    }
-
-    if (msg.type === 'typing' && client.username && msg.to) {
-      const data = JSON.stringify({ type: 'typing', from: client.username, typing: msg.typing });
-      for (const [cws, c] of clients) {
-        if (cws.readyState === 1 && c.username === msg.to) cws.send(data);
-      }
-    }
-
-    if ((msg.type === 'offer' || msg.type === 'answer' || msg.type === 'ice') && client.username && msg.to) {
-      const data = JSON.stringify({ ...msg, from: client.username });
-      for (const [cws, c] of clients) {
-        if (cws.readyState === 1 && c.username === msg.to) cws.send(data);
       }
     }
   });
