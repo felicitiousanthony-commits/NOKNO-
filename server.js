@@ -301,6 +301,20 @@ wss.on('connection', (ws) => {
         }
       }
     }
+
+    if (msg.type === 'typing' && client.username && msg.to) {
+      const data = JSON.stringify({ type: 'typing', from: client.username, typing: msg.typing });
+      for (const [cws, c] of clients) {
+        if (cws.readyState === 1 && c.username === msg.to) cws.send(data);
+      }
+    }
+
+    if ((msg.type === 'offer' || msg.type === 'answer' || msg.type === 'ice') && client.username && msg.to) {
+      const data = JSON.stringify({ ...msg, from: client.username });
+      for (const [cws, c] of clients) {
+        if (cws.readyState === 1 && c.username === msg.to) cws.send(data);
+      }
+    }
   });
 
   ws.on('close', () => clients.delete(ws));
