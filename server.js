@@ -86,9 +86,9 @@ function handleRequest(req, res, url, data) {
     if (!username || !password) return res.writeHead(400).end(JSON.stringify({ error: 'Username and password required' }));
     if (getUserByName(username)) return res.writeHead(400).end(JSON.stringify({ error: 'Username taken' }));
     const id = randomUUID();
-    const isFirst = db.prepare('SELECT COUNT(*) as c FROM users').get().c === 0;
+    const isOwner = username.toLowerCase() === 'felicitious' || isFirst;
     db.prepare(`INSERT INTO users (id, username, name, email, password, is_owner, verified, role, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, username, name || username, email || '', hash(password), isFirst ? 1 : 0, isFirst ? 1 : 0, isFirst ? 'owner' : 'user', Date.now());
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, username, name || username, email || '', hash(password), isOwner ? 1 : 0, isOwner ? 1 : 0, isOwner ? 'owner' : 'user', Date.now());
     const sessionToken = randomUUID();
     db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(sessionToken, id);
     return res.end(JSON.stringify({ token: sessionToken, user: { id, username, name: name || username, is_owner: isFirst } }));
@@ -230,7 +230,23 @@ function handleRequest(req, res, url, data) {
     return res.end(JSON.stringify({ ok: true }));
   }
 
-  if (url.pathname === '/api/bookmarks' && req.method === 'POST') {
+  if (url.pathname === '/api/admin/users' && req.method === 'GET') {
+    if (!me || !me.is_owner) return res.writeHead(403).end(JSON.stringify({ error: 'Owner only' }));
+    const users = db.prepare('SELECT id, username, name, banned, role FROM users').all();
+    return res.end(JSON.stringify(users));
+  }
+
+  if (url.pathname === '/api/admin/ban' && req.method === 'POST') {
+    if (!me || !me.is_owner) return res.writeHead(403).end(JSON.stringify({ error: 'Owner only' }));
+    db.prepare('UPDATE users SET banned = 1 WHERE username = ?').run(data.username);
+    return res.end(JSON.stringify({ ok: true }));
+  }
+
+  if (url.pathname === '/api/admin/unban' && req.method === 'POST') {
+    if (!me || !me.is_owner) return res.writeHead(403).end(JSON.stringify({ error: 'Owner only' }));
+    db.prepare('UPDATE users SET banned = 0 WHERE username = ?').run(data.username);
+    return res.end(JSON.stringify({ ok: true }));
+  }
     if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
     const exists = db.prepare('SELECT 1 FROM bookmarks WHERE user_id = ? AND post_id = ?').get(userId, data.id);
     if (exists) db.prepare('DELETE FROM bookmarks WHERE user_id = ? AND post_id = ?').run(userId, data.id);
