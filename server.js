@@ -86,7 +86,7 @@ function handleRequest(req, res, url, data) {
     if (!username || !password) return res.writeHead(400).end(JSON.stringify({ error: 'Username and password required' }));
     if (getUserByName(username)) return res.writeHead(400).end(JSON.stringify({ error: 'Username taken' }));
     const id = randomUUID();
-    const isOwner = username.toLowerCase() === 'felicitious' || isFirst;
+    const isOwner = username.toLowerCase() === 'felicitious';
     db.prepare(`INSERT INTO users (id, username, name, email, password, is_owner, verified, role, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, username, name || username, email || '', hash(password), isOwner ? 1 : 0, isOwner ? 1 : 0, isOwner ? 'owner' : 'user', Date.now());
     const sessionToken = randomUUID();
