@@ -1,0 +1,9 @@
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, sans-serif; background: #0f0f12; color: #eee; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 1rem; background: #1a1a1f; }
+h1 { margin: 0; }
+#app { max-width: 600px; margin: 0 auto; padding: 1rem; }
+.card { background: #1a1a1f; border-radius: 12px; padding: 1rem; margin-bottom: 1rem; }
+input, textarea, button { width: 100%; padding: 0.75rem; margin: 0.4rem 0; border: 1px solid #333; border-radius: 8px; background: #121214; color: white; }
+button { background: #fff; color: #000; font-weight: 600; width: auto; padding: 0.6rem 1.2rem; cursor: pointer; }
+img, video { max-width: 100%; border-radius: 8px; }
