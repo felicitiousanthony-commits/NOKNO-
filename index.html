@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+<title>NOKNO</title>
+<style>
+:root { --bg:#000; --card:#111; --border:#222; --text:#fff; --accent:#fff; --like:#ff2d55; }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+body { margin:0; font-family:-apple-system,system-ui,sans-serif; background:var(--bg); color:var(--text); }
+header { display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:#000; border-bottom:1px solid #222; position:sticky; top:0; z-index:100; }
+h1 { margin:0; font-size:22px; font-weight:800; letter-spacing:-0.5px; }
+#app { max-width:500px; margin:0 auto; }
+.card { background:var(--card); border-bottom:1px solid #222; padding:12px 16px; }
+input, textarea { width:100%; padding:12px; margin:6px 0; border-radius:12px; border:1px solid #333; background:#1a1a1a; color:white; font-size:16px; }
+button { background:var(--accent); color:#000; border:none; padding:10px 16px; border-radius:20px; font-weight:700; cursor:pointer; margin:4px; }
+button.ghost { background:transparent; color:white; border:1px solid #333; }
+.like { color:var(--like); }
+nav { display:flex; justify-content:space-around; background:#000; border-top:1px solid #222; position:fixed; bottom:0; left:0; right:0; padding:8px 0; z-index:100; }
+nav button { background:none; color:#888; border:none; font-size:12px; padding:6px; }
+nav button.active { color:white; }
+.avatar { width:36px; height:36px; border-radius:50%; background:#333; }
+.row { display:flex; align-items:center; gap:10px; }
+.stories { display:flex; gap:12px; overflow-x:auto; padding:12px 16px; }
+.story { text-align:center; font-size:12px; }
+.story .ring { width:64px; height:64px; border-radius:50%; border:2px solid #ff2d55; padding:2px; }
+#admin-btn { background:#ff2d55; color:white; }
+</style>
+</head>
+<body>
+<header>
+  <h1>NOKNO</h1>
+  <div id="user"></div>
+</header>
+<div id="app">
+  <div id="auth" class="card">
+    <h2>Join NOKNO</h2>
+    <input id="r-user" placeholder="Username">
+    <input id="r-name" placeholder="Name">
+    <input id="r-pass" type="password" placeholder="Password">
+    <button onclick="reg()">Sign Up</button>
+    <hr style="border-color:#333;margin:16px 0">
+    <input id="l-user" placeholder="Username">
+    <input id="l-pass" type="password" placeholder="Password">
+    <button onclick="log()">Log In</button>
+  </div>
+  <div id="main" style="display:none; padding-bottom:70px;">
+    <div class="stories" id="stories-bar"></div>
+    <div id="composer" class="card">
+      <textarea id="post-text" rows="2" placeholder="What's happening?"></textarea>
+      <input type="file" id="post-file" accept="image/*,video/*">
+      <button onclick="post()">Post</button>
+    </div>
+    <div id="feed"></div>
+  </div>
+</div>
+<nav id="nav" style="display:none">
+  <button onclick="loadFeed()" class="active">Home</button>
+  <button onclick="loadStories()">Stories</button>
+  <button onclick="loadNotifs()">Alerts</button>
+  <button onclick="showProfile()">Profile</button>
+  <button id="admin-btn" onclick="admin()" style="display:none">Admin</button>
+</nav>
+<script src="app.js"></script>
+</body>
+</html>
