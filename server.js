@@ -6,177 +6,236 @@ import { join, extname } from 'path';
 import { fileURLToPath } from 'url';
 import Database from 'better-sqlite3';
 
-const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const root = fileURLToPath(new URL('.', import.meta.url));
 const PORT = process.env.PORT || 8080;
-const db = new Database(join(__dirname, 'nokno.db'));
+const db = new Database(join(root, 'data.db'));
 
 db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    username TEXT PRIMARY KEY COLLATE NOCASE,
-    name TEXT, password TEXT, bio TEXT DEFAULT '', avatar TEXT,
-    is_admin INTEGER DEFAULT 0, banned INTEGER DEFAULT 0, created INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS posts (
-    id TEXT PRIMARY KEY, author TEXT, text TEXT, image TEXT, video TEXT, audio TEXT,
-    likes TEXT DEFAULT '[]', reactions TEXT DEFAULT '{}', comments TEXT DEFAULT '[]',
-    hashtags TEXT DEFAULT '[]', location TEXT, poll TEXT, poll_votes TEXT DEFAULT '{}',
-    repost_of TEXT, scheduled INTEGER, draft INTEGER DEFAULT 0, created INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS stories (
-    id TEXT PRIMARY KEY, author TEXT, text TEXT, image TEXT, close_friends INTEGER DEFAULT 0, created INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT);
-  CREATE TABLE IF NOT EXISTS notifications (
-    id TEXT PRIMARY KEY, user TEXT, type TEXT, from_user TEXT, text TEXT, created INTEGER, read INTEGER DEFAULT 0
-  );
-  CREATE TABLE IF NOT EXISTS follows (follower TEXT, following TEXT, PRIMARY KEY (follower, following));
-  CREATE TABLE IF NOT EXISTS close_friends (user TEXT, friend TEXT, PRIMARY KEY (user, friend));
-  CREATE TABLE IF NOT EXISTS dms (
-    id TEXT PRIMARY KEY, from_user TEXT, to_user TEXT, text TEXT, audio TEXT, created INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS groups (
-    id TEXT PRIMARY KEY, name TEXT, members TEXT, created INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS group_messages (
-    id TEXT PRIMARY KEY, group_id TEXT, from_user TEXT, text TEXT, created INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS activity (
-    id TEXT PRIMARY KEY, user TEXT, action TEXT, detail TEXT, created INTEGER
-  );
-  CREATE TABLE IF NOT EXISTS drafts (
-    id TEXT PRIMARY KEY, user TEXT, text TEXT, created INTEGER
-  );
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, username TEXT UNIQUE COLLATE NOCASE, name TEXT, email TEXT,
+  password TEXT, bio TEXT DEFAULT '', avatar TEXT, banner TEXT,
+  location TEXT, website TEXT, verified INTEGER DEFAULT 0,
+  is_owner INTEGER DEFAULT 0, role TEXT DEFAULT 'user', banned INTEGER DEFAULT 0,
+  created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS posts (
+  id TEXT PRIMARY KEY, author_id TEXT, content TEXT, media_url TEXT, media_type TEXT,
+  likes TEXT DEFAULT '[]', comments TEXT DEFAULT '[]', shares INTEGER DEFAULT 0,
+  views INTEGER DEFAULT 0, visibility TEXT DEFAULT 'public', created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS stories (
+  id TEXT PRIMARY KEY, author_id TEXT, media_url TEXT, expires_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS follows (
+  follower_id TEXT, following_id TEXT, PRIMARY KEY (follower_id, following_id)
+);
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY, user_id TEXT, actor_id TEXT, type TEXT, message TEXT,
+  read INTEGER DEFAULT 0, created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY, from_id TEXT, to_id TEXT, content TEXT, created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS groups (
+  id TEXT PRIMARY KEY, name TEXT, description TEXT, owner_id TEXT,
+  privacy TEXT DEFAULT 'public', members TEXT DEFAULT '[]', created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY, creator_id TEXT, title TEXT, description TEXT,
+  start_time TEXT, location TEXT, created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS listings (
+  id TEXT PRIMARY KEY, seller_id TEXT, title TEXT, description TEXT,
+  price TEXT, image_url TEXT, status TEXT DEFAULT 'active', created_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id TEXT);
+CREATE TABLE IF NOT EXISTS bookmarks (user_id TEXT, post_id TEXT, PRIMARY KEY (user_id, post_id));
 `);
 
-function hash(pw) { return createHash('sha256').update(pw).digest('hex'); }
-function getUser(u) { return db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE').get(u); }
-function logActivity(user, action, detail = '') {
-  db.prepare('INSERT INTO activity (id, user, action, detail, created) VALUES (?, ?, ?, ?, ?)').run(randomUUID().slice(0,8), user, action, detail, Date.now());
-}
+const hash = pw => createHash('sha256').update(pw).digest('hex');
+const getUser = id => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+const getUserByName = name => db.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE').get(name);
 
 const server = createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   if (url.pathname.startsWith('/api/')) {
     res.setHeader('Content-Type', 'application/json');
     let body = '';
-    req.on('data', c => body += c);
+    req.on('data', chunk => body += chunk);
     req.on('end', () => {
-      try { handleApi(req, res, url, body ? JSON.parse(body) : {}); }
-      catch { res.writeHead(400); res.end(JSON.stringify({ error: 'Bad request' })); }
+      try { handleRequest(req, res, url, body ? JSON.parse(body) : {}); }
+      catch { res.writeHead(400).end(JSON.stringify({ error: 'Invalid request' })); }
     });
     return;
   }
-  const path = join(__dirname, 'public', url.pathname === '/' ? 'index.html' : url.pathname);
-  if (!existsSync(path)) { res.writeHead(404); res.end('Not found'); return; }
-  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
-  res.writeHead(200, { 'Content-Type': types[extname(path)] || 'text/plain' });
-  res.end(readFileSync(path));
+  const file = join(root, 'public', url.pathname === '/' ? 'index.html' : url.pathname);
+  if (!existsSync(file)) { res.writeHead(404).end('Not found'); return; }
+  const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+  res.writeHead(200, { 'Content-Type': mime[extname(file)] || 'text/plain' });
+  res.end(readFileSync(file));
 });
 
-function handleApi(req, res, url, data) {
+function handleRequest(req, res, url, data) {
   const token = req.headers.authorization?.replace('Bearer ', '');
-  const session = token ? db.prepare('SELECT username FROM sessions WHERE token = ?').get(token) : null;
-  const user = session?.username;
+  const session = token ? db.prepare('SELECT user_id FROM sessions WHERE token = ?').get(token) : null;
+  const userId = session?.user_id;
+  const me = userId ? getUser(userId) : null;
 
-  if (url.pathname === '/api/register' && req.method === 'POST') {
-    const { username, password, name } = data;
-    if (!username || !password) return res.writeHead(400).end(JSON.stringify({ error: 'Required' }));
-    if (getUser(username)) return res.writeHead(400).end(JSON.stringify({ error: 'Taken' }));
+  if (url.pathname === '/api/auth/register' && req.method === 'POST') {
+    const { username, password, name, email } = data;
+    if (!username || !password) return res.writeHead(400).end(JSON.stringify({ error: 'Username and password required' }));
+    if (getUserByName(username)) return res.writeHead(400).end(JSON.stringify({ error: 'Username taken' }));
+    const id = randomUUID();
     const isFirst = db.prepare('SELECT COUNT(*) as c FROM users').get().c === 0;
-    db.prepare('INSERT INTO users (username, name, password, is_admin, created) VALUES (?, ?, ?, ?, ?)')
-      .run(username, name || username, hash(password), isFirst ? 1 : 0, Date.now());
-    const t = randomUUID();
-    db.prepare('INSERT INTO sessions (token, username) VALUES (?, ?)').run(t, username);
-    logActivity(username, 'register');
-    return res.end(JSON.stringify({ token: t, user: { username, name: name || username, is_admin: isFirst } }));
+    db.prepare(`INSERT INTO users (id, username, name, email, password, is_owner, verified, role, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, username, name || username, email || '', hash(password), isFirst ? 1 : 0, isFirst ? 1 : 0, isFirst ? 'owner' : 'user', Date.now());
+    const sessionToken = randomUUID();
+    db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(sessionToken, id);
+    return res.end(JSON.stringify({ token: sessionToken, user: { id, username, name: name || username, is_owner: isFirst } }));
   }
 
-  if (url.pathname === '/api/login' && req.method === 'POST') {
-    const u = getUser(data.username);
-    if (!u || u.password !== hash(data.password)) return res.writeHead(401).end(JSON.stringify({ error: 'Invalid' }));
-    const t = randomUUID();
-    db.prepare('INSERT INTO sessions (token, username) VALUES (?, ?)').run(t, u.username);
-    logActivity(u.username, 'login');
-    return res.end(JSON.stringify({ token: t, user: { username: u.username, name: u.name, is_admin: !!u.is_admin } }));
+  if (url.pathname === '/api/auth/login' && req.method === 'POST') {
+    const user = getUserByName(data.username);
+    if (!user || user.password !== hash(data.password)) return res.writeHead(401).end(JSON.stringify({ error: 'Invalid credentials' }));
+    if (user.banned) return res.writeHead(403).end(JSON.stringify({ error: 'Account suspended' }));
+    const sessionToken = randomUUID();
+    db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(sessionToken, user.id);
+    return res.end(JSON.stringify({ token: sessionToken, user }));
   }
 
-  if (url.pathname === '/api/me' && req.method === 'GET') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    return res.end(JSON.stringify(getUser(user)));
+  if (url.pathname === '/api/me') {
+    if (!me) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    return res.end(JSON.stringify(me));
   }
 
-  if (url.pathname === '/api/posts' && req.method === 'POST') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    const id = randomUUID().slice(0, 8);
-    db.prepare(`INSERT INTO posts (id, author, text, image, video, audio, location, poll, draft, created)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      id, user, data.text || '', data.image || null, data.video || null, data.audio || null,
-      data.location || null, data.poll ? JSON.stringify(data.poll) : null, data.draft ? 1 : 0, Date.now()
-    );
-    if (!data.draft) { logActivity(user, 'post', id); broadcast({ type: 'new-post' }); }
-    return res.end(JSON.stringify({ id }));
-  }
-
-  if (url.pathname === '/api/posts' && req.method === 'GET') {
-    const posts = db.prepare('SELECT * FROM posts WHERE draft = 0 ORDER BY created DESC LIMIT 40').all()
-      .map(p => ({ ...p, poll: p.poll ? JSON.parse(p.poll) : null, poll_votes: JSON.parse(p.poll_votes || '{}'),
-        authorName: getUser(p.author)?.name || p.author }));
+  if (url.pathname === '/api/feed') {
+    const posts = db.prepare('SELECT * FROM posts ORDER BY created_at DESC LIMIT 40').all().map(p => ({
+      ...p,
+      likes: JSON.parse(p.likes || '[]'),
+      comments: JSON.parse(p.comments || '[]'),
+      author: getUser(p.author_id)
+    }));
     return res.end(JSON.stringify(posts));
   }
 
-  if (url.pathname === '/api/vote' && req.method === 'POST') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    const post = db.prepare('SELECT poll_votes FROM posts WHERE id = ?').get(data.id);
-    if (!post) return res.writeHead(404).end(JSON.stringify({ error: 'Not found' }));
-    const votes = JSON.parse(post.poll_votes || '{}');
-    votes[user] = data.option;
-    db.prepare('UPDATE posts SET poll_votes = ? WHERE id = ?').run(JSON.stringify(votes), data.id);
-    return res.end(JSON.stringify({ ok: true }));
-  }
-
-  if (url.pathname === '/api/drafts' && req.method === 'GET') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    return res.end(JSON.stringify(db.prepare('SELECT * FROM posts WHERE author = ? AND draft = 1').all(user)));
-  }
-
-  if (url.pathname === '/api/activity' && req.method === 'GET') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    return res.end(JSON.stringify(db.prepare('SELECT * FROM activity WHERE user = ? ORDER BY created DESC LIMIT 30').all(user)));
-  }
-
-  if (url.pathname === '/api/close-friends' && req.method === 'POST') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    db.prepare('INSERT OR IGNORE INTO close_friends (user, friend) VALUES (?, ?)').run(user, data.username);
-    return res.end(JSON.stringify({ ok: true }));
-  }
-
-  if (url.pathname === '/api/admin/analytics' && req.method === 'GET') {
-    const u = getUser(user);
-    if (!u?.is_admin) return res.writeHead(403).end(JSON.stringify({ error: 'Forbidden' }));
-    return res.end(JSON.stringify({
-      users: db.prepare('SELECT COUNT(*) as c FROM users').get().c,
-      posts: db.prepare('SELECT COUNT(*) as c FROM posts WHERE draft = 0').get().c,
-      groups: db.prepare('SELECT COUNT(*) as c FROM groups').get().c
-    }));
-  }
-
-  if (url.pathname === '/api/groups' && req.method === 'GET') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    const groups = db.prepare('SELECT * FROM groups').all().filter(g => JSON.parse(g.members || '[]').includes(user));
-    return res.end(JSON.stringify(groups.map(g => ({ ...g, members: JSON.parse(g.members) }))));
-  }
-
-  if (url.pathname === '/api/groups' && req.method === 'POST') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    const id = randomUUID().slice(0, 8);
-    const members = [user, ...(data.members || [])];
-    db.prepare('INSERT INTO groups (id, name, members, created) VALUES (?, ?, ?, ?)').run(id, data.name || 'Group', JSON.stringify(members), Date.now());
+  if (url.pathname === '/api/posts' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    const id = randomUUID().slice(0, 10);
+    db.prepare('INSERT INTO posts (id, author_id, content, media_url, media_type, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, userId, data.content || '', data.media_url || null, data.media_type || null, Date.now());
     return res.end(JSON.stringify({ id }));
   }
 
-  if (url.pathname === '/api/group-messages' && req.method === 'GET') {
-    if (!user) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
-    return res.end(JSON.stringify(db.prepare('SELECT * FROM group_messages WHERE group_id = ? ORDER BY created').all(url.searchParams.get('id'))));
+  if (url.pathname === '/api/posts/like' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    const post = db.prepare('SELECT likes FROM posts WHERE id = ?').get(data.id);
+    if (!post) return res.writeHead(404).end(JSON.stringify({ error: 'Not found' }));
+    let likes = JSON.parse(post.likes || '[]');
+    likes = likes.includes(userId) ? likes.filter(id => id !== userId) : [...likes, userId];
+    db.prepare('UPDATE posts SET likes = ? WHERE id = ?').run(JSON.stringify(likes), data.id);
+    return res.end(JSON.stringify({ likes: likes.length }));
+  }
+
+  if (url.pathname === '/api/posts/comment' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    const post = db.prepare('SELECT comments, author_id FROM posts WHERE id = ?').get(data.id);
+    if (!post) return res.writeHead(404).end(JSON.stringify({ error: 'Not found' }));
+    const comments = JSON.parse(post.comments || '[]');
+    comments.push({ id: randomUUID().slice(0, 6), author_id: userId, content: data.content, created_at: Date.now() });
+    db.prepare('UPDATE posts SET comments = ? WHERE id = ?').run(JSON.stringify(comments), data.id);
+    if (post.author_id !== userId) {
+      db.prepare('INSERT INTO notifications (id, user_id, actor_id, type, message, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(randomUUID().slice(0, 8), post.author_id, userId, 'comment', 'commented on your post', Date.now());
+    }
+    return res.end(JSON.stringify({ ok: true }));
+  }
+
+  if (url.pathname === '/api/follow' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    const target = getUserByName(data.username);
+    if (!target) return res.writeHead(404).end(JSON.stringify({ error: 'User not found' }));
+    const exists = db.prepare('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?').get(userId, target.id);
+    if (exists) {
+      db.prepare('DELETE FROM follows WHERE follower_id = ? AND following_id = ?').run(userId, target.id);
+    } else {
+      db.prepare('INSERT INTO follows (follower_id, following_id) VALUES (?, ?)').run(userId, target.id);
+      db.prepare('INSERT INTO notifications (id, user_id, actor_id, type, message, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(randomUUID().slice(0, 8), target.id, userId, 'follow', 'started following you', Date.now());
+    }
+    return res.end(JSON.stringify({ ok: true }));
+  }
+
+  if (url.pathname === '/api/profile') {
+    const profileUser = getUserByName(url.searchParams.get('username'));
+    if (!profileUser) return res.writeHead(404).end(JSON.stringify({ error: 'Not found' }));
+    const posts = db.prepare('SELECT * FROM posts WHERE author_id = ? ORDER BY created_at DESC').all(profileUser.id);
+    const followers = db.prepare('SELECT COUNT(*) as c FROM follows WHERE following_id = ?').get(profileUser.id).c;
+    const following = db.prepare('SELECT COUNT(*) as c FROM follows WHERE follower_id = ?').get(profileUser.id).c;
+    const isFollowing = userId ? !!db.prepare('SELECT 1 FROM follows WHERE follower_id = ? AND following_id = ?').get(userId, profileUser.id) : false;
+    return res.end(JSON.stringify({ user: profileUser, posts, followers, following, isFollowing }));
+  }
+
+  if (url.pathname === '/api/search') {
+    const q = '%' + (url.searchParams.get('q') || '') + '%';
+    const users = db.prepare('SELECT id, username, name, avatar, verified FROM users WHERE username LIKE ? OR name LIKE ? LIMIT 20').all(q, q);
+    const posts = db.prepare('SELECT id, content, author_id FROM posts WHERE content LIKE ? LIMIT 20').all(q);
+    return res.end(JSON.stringify({ users, posts }));
+  }
+
+  if (url.pathname === '/api/notifications') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    const notes = db.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 30').all(userId);
+    return res.end(JSON.stringify(notes.map(n => ({ ...n, actor: getUser(n.actor_id) }))));
+  }
+
+  if (url.pathname === '/api/stories' && req.method === 'GET') {
+    const stories = db.prepare('SELECT * FROM stories WHERE expires_at > ?').all(Date.now());
+    return res.end(JSON.stringify(stories.map(s => ({ ...s, author: getUser(s.author_id) }))));
+  }
+
+  if (url.pathname === '/api/stories' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    db.prepare('INSERT INTO stories (id, author_id, media_url, expires_at) VALUES (?, ?, ?, ?)')
+      .run(randomUUID().slice(0, 8), userId, data.media_url, Date.now() + 86400000);
+    return res.end(JSON.stringify({ ok: true }));
+  }
+
+  if (url.pathname === '/api/events' && req.method === 'GET') {
+    return res.end(JSON.stringify(db.prepare('SELECT * FROM events ORDER BY created_at DESC').all()));
+  }
+  if (url.pathname === '/api/events' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    db.prepare('INSERT INTO events (id, creator_id, title, description, start_time, location, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(randomUUID().slice(0, 8), userId, data.title, data.description || '', data.start_time || '', data.location || '', Date.now());
+    return res.end(JSON.stringify({ ok: true }));
+  }
+
+  if (url.pathname === '/api/listings' && req.method === 'GET') {
+    return res.end(JSON.stringify(db.prepare('SELECT * FROM listings WHERE status = ? ORDER BY created_at DESC').all('active')));
+  }
+  if (url.pathname === '/api/listings' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    db.prepare('INSERT INTO listings (id, seller_id, title, description, price, image_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(randomUUID().slice(0, 8), userId, data.title, data.description || '', data.price || '', data.image_url || null, Date.now());
+    return res.end(JSON.stringify({ ok: true }));
+  }
+
+  if (url.pathname === '/api/groups' && req.method === 'GET') {
+    return res.end(JSON.stringify(db.prepare('SELECT * FROM groups').all()));
+  }
+  if (url.pathname === '/api/groups' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    db.prepare('INSERT INTO groups (id, name, description, owner_id, members, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(randomUUID().slice(0, 8), data.name, data.description || '', userId, JSON.stringify([userId]), Date.now());
+    return res.end(JSON.stringify({ ok: true }));
+  }
+
+  if (url.pathname === '/api/bookmarks' && req.method === 'POST') {
+    if (!userId) return res.writeHead(401).end(JSON.stringify({ error: 'Unauthorized' }));
+    const exists = db.prepare('SELECT 1 FROM bookmarks WHERE user_id = ? AND post_id = ?').get(userId, data.id);
+    if (exists) db.prepare('DELETE FROM bookmarks WHERE user_id = ? AND post_id = ?').run(userId, data.id);
+    else db.prepare('INSERT INTO bookmarks (user_id, post_id) VALUES (?, ?)').run(userId, data.id);
+    return res.end(JSON.stringify({ ok: true }));
   }
 
   res.writeHead(404).end(JSON.stringify({ error: 'Not found' }));
@@ -185,27 +244,28 @@ function handleApi(req, res, url, data) {
 const wss = new WebSocketServer({ server });
 const clients = new Map();
 
-function broadcast(msg) {
-  const data = JSON.stringify(msg);
-  for (const [ws] of clients) if (ws.readyState === 1) ws.send(data);
-}
-
 wss.on('connection', ws => {
-  clients.set(ws, { username: null });
+  clients.set(ws, null);
   ws.on('message', raw => {
-    let msg; try { msg = JSON.parse(raw); } catch { return; }
-    const client = clients.get(ws);
-    if (msg.type === 'auth' && msg.token) {
-      const s = db.prepare('SELECT username FROM sessions WHERE token = ?').get(msg.token);
-      if (s) client.username = s.username;
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (msg.type === 'auth') {
+      const sess = db.prepare('SELECT user_id FROM sessions WHERE token = ?').get(msg.token);
+      if (sess) clients.set(ws, sess.user_id);
     }
-    if (msg.type === 'group-message' && client.username && msg.group && msg.text) {
-      db.prepare('INSERT INTO group_messages (id, group_id, from_user, text, created) VALUES (?, ?, ?, ?, ?)')
-        .run(randomUUID().slice(0,8), msg.group, client.username, msg.text, Date.now());
-      broadcast({ type: 'group-message', group: msg.group, from: client.username, text: msg.text });
+    if (msg.type === 'message' && clients.get(ws) && msg.to && msg.content) {
+      const fromId = clients.get(ws);
+      const toUser = getUserByName(msg.to);
+      if (!toUser) return;
+      db.prepare('INSERT INTO messages (id, from_id, to_id, content, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(randomUUID().slice(0, 8), fromId, toUser.id, msg.content, Date.now());
+      const payload = JSON.stringify({ type: 'message', from: getUser(fromId)?.username, content: msg.content });
+      for (const [sock, id] of clients) {
+        if (sock.readyState === 1 && (id === toUser.id || id === fromId)) sock.send(payload);
+      }
     }
   });
   ws.on('close', () => clients.delete(ws));
 });
 
-server.listen(PORT, () => console.log('NOKNO v14 ready'));
+server.listen(PORT, () => console.log(`NOKNO full platform listening on ${PORT}`));
