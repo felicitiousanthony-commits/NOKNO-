@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/logo.png">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="NOKNO">
+<title>NOKNO</title>
+<style>
+:root { --bg:#0a0a0a; --card:#141414; --border:#2a2a2a; --text:#fff; --accent:#fff; --pink:#ff2d55; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; background:var(--bg); color:var(--text); }
+header { display:flex; align-items:center; justify-content:space-between; padding:12px 16px; background:#000; border-bottom:1px solid var(--border); position:sticky; top:0; z-index:100; }
+header img { height:32px; border-radius:8px; }
+h1 { margin:0; font-size:20px; font-weight:800; letter-spacing:-0.5px; }
+#app { max-width:500px; margin:0 auto; padding-bottom:80px; }
+.card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px; margin:12px; }
+input, textarea { width:100%; padding:14px; margin:6px 0; border-radius:12px; border:1px solid #333; background:#1a1a1a; color:white; font-size:16px; }
+button { background:var(--accent); color:#000; border:none; padding:12px 20px; border-radius:24px; font-weight:700; cursor:pointer; margin:4px; font-size:15px; }
+button.ghost { background:transparent; color:white; border:1px solid #444; }
+nav { display:flex; justify-content:space-around; background:#000; border-top:1px solid #222; position:fixed; bottom:0; left:0; right:0; padding:8px 0 12px; z-index:100; }
+nav button { background:none; color:#888; border:none; font-size:11px; padding:6px; display:flex; flex-direction:column; align-items:center; gap:2px; }
+nav button.active { color:white; }
+.logo-big { text-align:center; padding:40px 20px; }
+.logo-big img { width:120px; height:120px; border-radius:28px; margin-bottom:16px; }
+</style>
+</head>
+<body>
+<header>
+  <div style="display:flex;align-items:center;gap:10px">
+    <img src="/logo.png" alt="NOKNO">
+    <h1>NOKNO</h1>
+  </div>
+  <div id="header-user"></div>
+</header>
+<div id="app">
+  <div id="auth">
+    <div class="logo-big">
+      <img src="/logo.png" alt="NOKNO">
+      <h2>Welcome to NOKNO</h2>
+      <p style="color:#888">Connect. Share. Belong.</p>
+    </div>
+    <div class="card">
+      <input id="reg-user" placeholder="Username">
+      <input id="reg-name" placeholder="Display name">
+      <input id="reg-pass" type="password" placeholder="Password">
+      <button onclick="register()" style="width:100%">Create Account</button>
+    </div>
+    <div class="card">
+      <input id="login-user" placeholder="Username">
+      <input id="login-pass" type="password" placeholder="Password">
+      <button onclick="login()" style="width:100%">Log In</button>
+    </div>
+  </div>
+  <div id="main" style="display:none">
+    <div id="view-home">
+      <div class="card">
+        <textarea id="composer" rows="3" placeholder="What's on your mind?"></textarea>
+        <input type="file" id="media" accept="image/*,video/*">
+        <button onclick="createPost()">Post</button>
+      </div>
+      <div id="feed"></div>
+    </div>
+    <!-- other views remain the same structure -->
+    <div id="view-stories" style="display:none"><div class="card"><input type="file" id="story-file" accept="image/*"><button onclick="addStory()">Add Story</button></div><div id="stories"></div></div>
+    <div id="view-explore" style="display:none"><div class="card"><input id="search" placeholder="Search NOKNO" onkeydown="if(event.key==='Enter')doSearch()"><div id="search-results"></div></div></div>
+    <div id="view-events" style="display:none"><div class="card"><input id="ev-title" placeholder="Event title"><input id="ev-when" placeholder="When"><input id="ev-where" placeholder="Where"><button onclick="createEvent()">Create Event</button></div><div id="events"></div></div>
+    <div id="view-market" style="display:none"><div class="card"><input id="item-title" placeholder="Item"><input id="item-price" placeholder="Price"><button onclick="createListing()">List</button></div><div id="listings"></div></div>
+    <div id="view-groups" style="display:none"><div class="card"><input id="g-name" placeholder="Group name"><button onclick="createGroup()">Create</button></div><div id="groups"></div></div>
+    <div id="view-messages" style="display:none"><div class="card"><input id="dm-to" placeholder="Username"><input id="dm-text" placeholder="Message"><button onclick="sendDM()">Send</button></div><div id="dms"></div></div>
+    <div id="view-notifs" style="display:none"><div id="notifs"></div></div>
+    <div id="view-profile" style="display:none"><div id="profile"></div></div>
+    <div id="view-admin" style="display:none"><div id="admin"></div></div>
+  </div>
+</div>
+<nav id="bottom-nav" style="display:none">
+  <button onclick="show('home')" class="active">Home</button>
+  <button onclick="show('stories')">Stories</button>
+  <button onclick="show('explore')">Explore</button>
+  <button onclick="show('events')">Events</button>
+  <button onclick="show('market')">Market</button>
+  <button onclick="show('groups')">Groups</button>
+  <button onclick="show('messages')">Chat</button>
+  <button onclick="show('notifs')">Alerts</button>
+  <button onclick="show('profile')">Profile</button>
+  <button id="admin-btn" onclick="show('admin')" style="display:none;color:#ff2d55;font-weight:800">ADMIN</button>
+</nav>
+<script src="app.js"></script>
+</body>
+</html>
