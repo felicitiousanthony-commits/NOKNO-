@@ -218,12 +218,45 @@ function handle(req, res, url, data) {
 
   if (url.pathname === '/api/admin/users') {
     if (!me || me.username.toLowerCase() !== 'felicitious') return res.writeHead(403).end(JSON.stringify({error:'Owner only'}));
-    return res.end(JSON.stringify(db.prepare('SELECT username, name, banned, streak FROM users').all()));
+    return res.end(JSON.stringify(db.prepare('SELECT username, name, banned, streak, created_at FROM users').all()));
   }
+
   if (url.pathname === '/api/admin/ban' && req.method === 'POST') {
     if (!me || me.username.toLowerCase() !== 'felicitious') return res.writeHead(403).end(JSON.stringify({error:'Owner only'}));
-    db.prepare('UPDATE users SET banned=1 WHERE username=?').run(data.username);
+    db.prepare('UPDATE users SET banned = 1 WHERE username = ?').run(data.username);
     return res.end(JSON.stringify({ok:true}));
+  }
+
+  if (url.pathname === '/api/admin/unban' && req.method === 'POST') {
+    if (!me || me.username.toLowerCase() !== 'felicitious') return res.writeHead(403).end(JSON.stringify({error:'Owner only'}));
+    db.prepare('UPDATE users SET banned = 0 WHERE username = ?').run(data.username);
+    return res.end(JSON.stringify({ok:true}));
+  }
+
+  if (url.pathname === '/api/admin/delete-user' && req.method === 'POST') {
+    if (!me || me.username.toLowerCase() !== 'felicitious') return res.writeHead(403).end(JSON.stringify({error:'Owner only'}));
+    const u = byName(data.username);
+    if (u && u.username.toLowerCase() !== 'felicitious') {
+      db.prepare('DELETE FROM users WHERE username = ?').run(data.username);
+      db.prepare('DELETE FROM posts WHERE author_id = ?').run(u.id);
+    }
+    return res.end(JSON.stringify({ok:true}));
+  }
+
+  if (url.pathname === '/api/admin/delete-post' && req.method === 'POST') {
+    if (!me || me.username.toLowerCase() !== 'felicitious') return res.writeHead(403).end(JSON.stringify({error:'Owner only'}));
+    db.prepare('DELETE FROM posts WHERE id = ?').run(data.id);
+    return res.end(JSON.stringify({ok:true}));
+  }
+
+  if (url.pathname === '/api/admin/stats') {
+    if (!me || me.username.toLowerCase() !== 'felicitious') return res.writeHead(403).end(JSON.stringify({error:'Owner only'}));
+    return res.end(JSON.stringify({
+      users: db.prepare('SELECT COUNT(*) c FROM users').get().c,
+      posts: db.prepare('SELECT COUNT(*) c FROM posts').get().c,
+      stories: db.prepare('SELECT COUNT(*) c FROM stories').get().c,
+      messages: db.prepare('SELECT COUNT(*) c FROM messages').get().c
+    }));
   }
 
   res.writeHead(404).end(JSON.stringify({error:'Not found'}));
