@@ -6,11 +6,6 @@
     "start": "node server.js"
   },
   "dependencies": {
-    "better-sqlite3": "^11.6.0",
-    "ws": "^8.18.0",
-    "agora-token": "^2.0.3"
-  },
-  "engines": {
-    "node": ">=18"
+    "ws": "^8.18.0"
   }
 }
